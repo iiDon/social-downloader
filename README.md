@@ -1,36 +1,39 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Social Downloader
 
-## Getting Started
+Download videos, photos and audio from TikTok, X, YouTube and Instagram. Everything runs in the browser: the page calls the
+download services directly, so there is no backend to scale or rate-limit.
 
-First, run the development server:
+## How it works
+
+1. The user pastes a link (or shares it to the installed PWA; `/?url=…` also works).
+2. The platform is detected from the link, and the chosen **service** is called from the browser:
+
+   | Service | Sites | Notes |
+   |---|---|---|
+   | Auto (default) | all | Tries the best service per site and falls back if one fails |
+   | TikWM | TikTok | No watermark, HD, photo slideshows, audio |
+   | FxTwitter | X | Best quality video, photos, GIFs |
+   | VxTwitter | X | Backup for FxTwitter |
+   | Cobalt | YouTube, Instagram, more | Needs the user's own instance URL (and optional API key) in Settings |
+
+3. Files are streamed into the browser and saved with a readable, unique name:
+   `{platform}_{author}_{title}_{id}.ext` (photos in one post get `_1`, `_2`, …). The pattern can be changed in Settings.
+
+Settings, the default service and recent links are kept in `localStorage`.
+
+## Code map
+
+- `src/lib/providers/*`: one file per service, plus `index.ts` (registry + Auto fallback chain)
+- `src/lib/filename.ts`: safe file names
+- `src/lib/download.ts`: blob download with progress (falls back to opening the link)
+- `src/lib/i18n.ts`: Arabic (default) and English strings
+- `src/app/page.tsx`, `src/components/*`: UI
+
+## Develop
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Deploys happen by pushing to `master` (Homebase builds the image and Coolify pulls it).

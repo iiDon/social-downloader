@@ -1,201 +1,255 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ArrowLeft, ArrowRight, ChevronDown, Clipboard, Loader2, Settings2, Trash2, X } from 'lucide-react';
+import { ProviderError, type Platform, type ProviderId, type Settings } from '@/types';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Download, Loader2, Clipboard, AlertCircle, Timer } from 'lucide-react';
-import { downloadMedia } from '@/app/actions';
+import { MediaCard } from '@/components/media-card';
+import { SettingsDialog } from '@/components/settings-dialog';
+import { detectPlatform, extractUrl, PLATFORM_NAMES } from '@/lib/platforms';
+import { fetchMedia, PROVIDERS, providerName, type FetchOutcome } from '@/lib/providers';
+import { translate } from '@/lib/i18n';
+import { useHistory, useSettings } from '@/lib/store';
+import { cn } from '@/lib/utils';
 
 export default function Home() {
-  const [url, setUrl] = useState('');
+  const [settings, setSettings, ready] = useSettings();
+  const history = useHistory();
+  const [input, setInput] = useState('');
+  const [provider, setProvider] = useState<ProviderId>('auto');
   const [loading, setLoading] = useState(false);
-  const [countdown, setCountdown] = useState<number>(0);
-  const [result, setResult] = useState<{
-    success: boolean;
-    downloadUrl?: string;
-    fileName?: string;
-    platform?: string;
-    error?: string;
-    thumbnail?: string;
-    rateLimited?: boolean;
-    retryAfter?: number;
-    remaining?: number;
-  } | null>(null);
+  const [outcome, setOutcome] = useState<FetchOutcome | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const reqId = useRef(0);
+
+  const lang = settings.lang;
+  const t = useCallback((k: string, v?: Record<string, string | number>) => translate(lang, k, v), [lang]);
+
+  // Follow the saved default once storage has loaded, and whenever the default changes.
+  useEffect(() => {
+    if (ready) setProvider(settings.provider);
+  }, [ready, settings.provider]);
 
   useEffect(() => {
-    if (countdown > 0) {
-      const timer = setTimeout(() => {
-        setCountdown(countdown - 1);
-      }, 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [countdown]);
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.title = t('app.title');
+  }, [lang, t]);
 
-  const handleDownload = async () => {
-    if (!url) return;
+  const url = useMemo(() => extractUrl(input), [input]);
+  const platform: Platform | null = url ? detectPlatform(url) : null;
+  const choices = useMemo(() => PROVIDERS.filter((p) => !platform || p.platforms.includes(platform)), [platform]);
 
-    setLoading(true);
-    setResult(null);
+  const update = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), [setSettings]);
 
-    try {
-      const response = await downloadMedia(url);
-      setResult(response);
-
-      // Set countdown if rate limited
-      if (response.rateLimited && response.retryAfter) {
-        setCountdown(response.retryAfter);
+  const run = useCallback(
+    async (raw: string, chosen: ProviderId) => {
+      const link = extractUrl(raw);
+      const id = ++reqId.current;
+      setOutcome(null);
+      setError(null);
+      if (!link) return setError('err.badLink');
+      const p = detectPlatform(link);
+      if (!p) return setError('err.badLink');
+      setLoading(true);
+      try {
+        const res = await fetchMedia(link, p, chosen, settings);
+        if (id !== reqId.current) return; // a newer request replaced this one
+        setOutcome(res);
+        history.add({ url: link, platform: p, provider: res.result.provider, title: res.result.title, author: res.result.author, thumbnail: res.result.thumbnail, at: Date.now() });
+      } catch (e) {
+        if (id !== reqId.current) return;
+        setError(e instanceof ProviderError ? e.code : 'err.generic');
+      } finally {
+        if (id === reqId.current) setLoading(false);
       }
-    } catch (error) {
-      setResult({
-        success: false,
-        error: 'فشل في معالجة الرابط'
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+    [settings, history],
+  );
 
-  const handlePaste = async () => {
+  // Share target / bookmarklet: /?url=https://…
+  useEffect(() => {
+    if (!ready) return;
+    const shared = new URLSearchParams(window.location.search).get('url') ?? new URLSearchParams(window.location.search).get('text');
+    if (shared) {
+      setInput(shared);
+      window.history.replaceState(null, '', '/');
+      run(shared, settings.provider);
+    }
+    // run only once after settings load
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
+  const paste = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      setUrl(text);
-    } catch (err) {
-      console.error('Failed to read clipboard:', err);
+      setInput(text);
+      if (extractUrl(text)) run(text, provider);
+    } catch {
+      inputRef.current?.focus();
     }
   };
 
-  const handleDirectDownload = () => {
-    if (result?.downloadUrl) {
-      window.open(result.downloadUrl, '_blank');
-    }
-  };
+  const Arrow = lang === 'ar' ? ArrowLeft : ArrowRight;
+  const failedNote = outcome?.failed.length ? t('result.fallback', { p: outcome.failed.map((f) => providerName(f.id)).join('، ') }) : undefined;
 
   return (
-    <div className="h-screen bg-black font-cairo overflow-hidden flex items-center justify-center">
-      {/* Gradient Background */}
-      <div className="fixed inset-0 bg-gradient-to-br from-purple-900/20 via-black to-blue-900/20" />
-      <div className="fixed inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-purple-900/10 via-transparent to-transparent" />
+    <div className="min-h-dvh bg-[#09090b] text-white">
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(60rem_30rem_at_50%_-10%,rgba(139,92,246,0.18),transparent)]" />
 
-      {/* Animated Grid */}
-      <div className="fixed inset-0 bg-[linear-gradient(rgba(255,255,255,0.05)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.05)_1px,transparent_1px)] bg-[size:50px_50px] [mask-image:radial-gradient(ellipse_at_center,black_50%,transparent_100%)]" />
+      <main className="relative mx-auto flex w-full max-w-xl flex-col gap-6 px-4 pb-16 pt-10 sm:pt-16">
+        <header className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{t('app.title')}</h1>
+            <p className="mt-1 text-sm text-white/50">{t('app.sub')}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => update({ lang: lang === 'ar' ? 'en' : 'ar' })}
+              className="h-9 cursor-pointer rounded-lg px-2.5 text-sm text-white/60 hover:bg-white/10 hover:text-white"
+            >
+              {lang === 'ar' ? 'EN' : 'ع'}
+            </button>
+            <button type="button" onClick={() => setShowSettings(true)} aria-label={t('settings')} className="grid size-9 cursor-pointer place-items-center rounded-lg text-white/60 hover:bg-white/10 hover:text-white">
+              <Settings2 className="size-5" />
+            </button>
+          </div>
+        </header>
 
-      <div className="relative w-full max-w-2xl px-4 sm:px-6">
-        {/* Header */}
-        <div className="text-center mb-6 sm:mb-8">
-          <h1 className="text-3xl sm:text-5xl font-bold mb-2">
-            <span className="bg-gradient-to-r from-purple-400 via-pink-400 to-blue-400 bg-clip-text text-transparent">
-              محمل الوسائط
-            </span>
-          </h1>
-          <p className="text-gray-400 text-sm sm:text-lg">
-            تيك توك • يوتيوب • تويتر • انستغرام
-          </p>
-          {result?.remaining !== undefined && (
-            <p className="text-xs text-gray-500 mt-2">
-              الطلبات المتبقية: {result.remaining}/5
-            </p>
-          )}
-        </div>
-
-        {/* Main Content */}
-        <div className="bg-gray-900/50 backdrop-blur-xl border border-gray-800/50 rounded-2xl p-4 sm:p-6 shadow-2xl">
-          {/* Input Section */}
-          <div className="flex flex-col sm:flex-row gap-2 mb-4">
-            <Input
-              type="url"
-              placeholder="الصق الرابط هنا..."
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              className="flex-1 bg-gray-800/50 border-gray-700 text-gray-100 placeholder:text-gray-500 h-12 text-sm sm:text-base font-medium"
-              style={{ direction: 'ltr', textAlign: 'left' }}
-              disabled={loading}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  handleDownload();
-                }
+        <form
+          className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 shadow-2xl shadow-black/40"
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(input, provider);
+          }}
+        >
+          <div className="relative">
+            <input
+              ref={inputRef}
+              type="text"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              dir="ltr"
+              placeholder={t('input.placeholder')}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData('text');
+                if (extractUrl(text)) setTimeout(() => run(text, provider), 0);
               }}
+              className={cn('h-12 w-full rounded-xl border border-white/10 bg-black/40 ps-4 text-[15px] outline-none placeholder:text-white/30 focus:border-violet-500/60', lang === 'ar' && 'placeholder:text-right', input ? 'pe-10' : 'pe-4')}
             />
-            <div className="flex gap-2">
-              <Button
-                onClick={handlePaste}
-                variant="outline"
-                className="h-12 px-4 flex-1 sm:flex-none bg-gray-800/50 border-gray-700 hover:bg-gray-700/50 text-gray-300 hover:text-white flex items-center justify-center gap-2"
-                disabled={loading}
-              >
-                <Clipboard className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-                <span className="sm:hidden">لصق</span>
-              </Button>
-              <Button
-                onClick={handleDownload}
-                disabled={loading || !url}
-                className="h-12 px-4 sm:px-6 flex-1 sm:flex-none bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-semibold shadow-lg shadow-purple-500/25 flex items-center justify-center gap-2"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin flex-shrink-0" />
-                    <span className="sm:hidden">جاري...</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-                    <span className="sm:hidden">تحميل</span>
-                  </>
-                )}
-              </Button>
-            </div>
+            {input && (
+              <button type="button" onClick={() => { setInput(''); setOutcome(null); setError(null); inputRef.current?.focus(); }} aria-label={t('input.clear')} className="absolute end-2 top-1/2 grid size-8 -translate-y-1/2 cursor-pointer place-items-center rounded-lg text-white/40 hover:bg-white/10 hover:text-white">
+                <X className="size-4" />
+              </button>
+            )}
           </div>
 
-          {/* Result Section */}
-          {result && (
-            <div className={`p-4 rounded-xl backdrop-blur ${
-              result.success
-                ? 'bg-green-500/10 border border-green-500/30'
-                : 'bg-red-500/10 border border-red-500/30'
-            }`}>
-              {result.success ? (
-                <div className="flex flex-col sm:flex-row items-center gap-3">
-                  {result.thumbnail && (
-                    <img
-                      src={result.thumbnail}
-                      alt="thumbnail"
-                      className="w-20 h-20 sm:w-16 sm:h-16 rounded-lg object-cover flex-shrink-0"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                  )}
-                  <div className="flex-1 text-center sm:text-right">
-                    <p className="text-gray-300 text-xs sm:text-sm truncate" dir="ltr">{result.fileName}</p>
-                  </div>
-                  <Button
-                    onClick={handleDirectDownload}
-                    className="w-full sm:w-auto bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-white font-semibold shadow-lg shadow-green-500/25 flex items-center justify-center gap-2"
-                  >
-                    <Download className="h-5 w-5 flex-shrink-0" />
-                    <span>تحميل الملف</span>
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 text-red-400">
-                  {countdown > 0 ? (
-                    <Timer className="h-5 w-5" />
-                  ) : (
-                    <AlertCircle className="h-5 w-5" />
-                  )}
-                  <div className="flex-1">
-                    <p className="text-sm">{result.error}</p>
-                    {countdown > 0 && (
-                      <p className="text-xs text-gray-400 mt-1">
-                        يمكنك المحاولة مرة أخرى بعد {countdown} ثانية
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/10 bg-black/30 ps-3 text-sm">
+              <span className="shrink-0 text-white/40">{t('provider')}</span>
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value as ProviderId)}
+                className="h-10 min-w-0 flex-1 cursor-pointer appearance-none bg-transparent pe-8 text-white outline-none [&>option]:bg-neutral-900"
+              >
+                <option value="auto">{t('provider.auto')}{settings.provider === 'auto' ? ` · ${t('provider.default')}` : ''}</option>
+                {choices.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{settings.provider === p.id ? ` · ${t('provider.default')}` : ''}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute end-3 size-4 text-white/40" />
+            </label>
+            <Button type="button" variant="outline" onClick={paste} className="h-10 rounded-xl border-white/10 bg-transparent text-white/80 hover:bg-white/10 hover:text-white">
+              <Clipboard /> {t('input.paste')}
+            </Button>
+            <Button type="submit" disabled={loading || !input.trim()} className="h-10 rounded-xl bg-violet-600 px-5 text-white hover:bg-violet-500">
+              {loading ? <><Loader2 className="animate-spin" />{t('input.loading')}</> : <>{t('input.go')}<Arrow /></>}
+            </Button>
+          </div>
+
+          <div className="flex min-h-5 flex-wrap items-center justify-between gap-2 px-1 text-xs text-white/40">
+            <span>{platform && platform !== 'other' ? t('detected', { p: PLATFORM_NAMES[platform] }) : provider === 'auto' ? t('provider.autoHint') : t(PROVIDERS.find((p) => p.id === provider)?.hint ?? '')}</span>
+            {provider !== settings.provider && (
+              <button type="button" onClick={() => update({ provider })} className="cursor-pointer text-violet-300 hover:underline">{t('provider.setDefault')}</button>
+            )}
+          </div>
+        </form>
+
+        <div aria-live="polite" className="flex flex-col gap-4">
+          {loading && <ResultSkeleton />}
+          {error && !loading && (
+            <div className="flex items-start gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <div className="flex-1">
+                <p>{t(error)}</p>
+                {(error === 'err.needsCobalt' || error === 'err.cobaltMissing' || error === 'err.cobaltAuth') && (
+                  <button type="button" onClick={() => setShowSettings(true)} className="mt-2 cursor-pointer text-violet-300 hover:underline">{t('settings')}</button>
+                )}
+              </div>
             </div>
           )}
+          {outcome && !loading && <MediaCard key={outcome.result.id ?? outcome.result.items[0]?.url} result={outcome.result} template={settings.nameTemplate} failedNote={failedNote} t={t} />}
+        </div>
+
+        <section>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-medium text-white/70">{t('history')}</h2>
+            {history.list.length > 0 && (
+              <button type="button" onClick={history.clear} className="inline-flex cursor-pointer items-center gap-1 text-xs text-white/40 hover:text-white">
+                <Trash2 className="size-3.5" /> {t('history.clear')}
+              </button>
+            )}
+          </div>
+          {history.list.length === 0 ? (
+            <p className="text-xs text-white/30">{t('history.empty')}</p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-white/5 overflow-hidden rounded-2xl border border-white/10 bg-white/[0.02]">
+              {history.list.map((h) => (
+                <li key={h.url}>
+                  <button type="button" onClick={() => { setInput(h.url); run(h.url, provider); window.scrollTo({ top: 0, behavior: 'smooth' }); }} className="flex w-full cursor-pointer items-center gap-3 px-3 py-2.5 text-start hover:bg-white/5">
+                    {h.thumbnail ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={h.thumbnail} alt="" referrerPolicy="no-referrer" className="size-10 shrink-0 rounded-lg bg-white/5 object-cover" onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
+                    ) : (
+                      <span className="size-10 shrink-0 rounded-lg bg-white/5" />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-white/80" dir="auto">{h.title || h.url}</span>
+                      <span className="block truncate text-xs text-white/40">{PLATFORM_NAMES[h.platform]}{h.author ? ` · @${h.author}` : ''}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </main>
+
+      <SettingsDialog open={showSettings} onClose={() => setShowSettings(false)} settings={settings} update={update} t={t} />
+    </div>
+  );
+}
+
+function ResultSkeleton() {
+  return (
+    <div className="animate-pulse rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+      <div className="flex gap-4">
+        <div className="size-20 rounded-xl bg-white/10 sm:size-24" />
+        <div className="flex flex-1 flex-col gap-2 pt-1">
+          <div className="h-3 w-1/3 rounded bg-white/10" />
+          <div className="h-3 w-full rounded bg-white/10" />
+          <div className="h-3 w-2/3 rounded bg-white/10" />
         </div>
       </div>
+      <div className="mt-4 h-10 rounded-xl bg-white/10" />
     </div>
   );
 }
