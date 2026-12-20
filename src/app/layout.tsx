@@ -10,7 +10,7 @@ const cairo = Cairo({
 
 export const metadata: Metadata = {
   title: "محمل الوسائط الاجتماعية",
-  description: "قم بتنزيل الفيديوهات والصور من TikTok و YouTube و Twitter و Instagram",
+  description: "حمّل فيديوهات وصور تيك توك وإكس ويوتيوب وانستغرام مباشرة من متصفحك",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
@@ -22,22 +22,20 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "محمل الوسائط الاجتماعية",
-    description: "قم بتنزيل الفيديوهات والصور من TikTok و YouTube و Twitter و Instagram",
+    description: "حمّل فيديوهات وصور تيك توك وإكس ويوتيوب وانستغرام مباشرة من متصفحك",
     type: "website",
   },
   twitter: {
     card: "summary",
     title: "محمل الوسائط الاجتماعية",
-    description: "قم بتنزيل الفيديوهات والصور من TikTok و YouTube و Twitter و Instagram",
+    description: "حمّل فيديوهات وصور تيك توك وإكس ويوتيوب وانستغرام مباشرة من متصفحك",
   },
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  themeColor: '#000000',
+  themeColor: '#09090b',
 };
 
 export default function RootLayout({
@@ -48,7 +46,7 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl" className="dark">
       <body
-        className={`${cairo.variable} font-cairo antialiased bg-black`}
+        className={`${cairo.variable} font-cairo antialiased bg-[#09090b]`}
       >
         {children}
       </body>
